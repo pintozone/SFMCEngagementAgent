@@ -91,3 +91,17 @@ def verify(be: Backend, log: Callable[[str], None] = print, keep: bool = False) 
                         be.delete_asset(item[1])
                 except SFMCError as e:
                     log(f"  ! cleanup: {e}")
+
+
+def build_sample(be: Backend, page_id: int | str | None, campaign: str, log: Callable[[str], None] = print) -> dict:
+    """Sample sendable audience (example.com) + an email whose button opens the thank-you page."""
+    spec = ty.sample_audience_spec()
+    _, created = be.ensure_de(spec)
+    be.upsert_rows(ty.SAMPLE_DE, ty.sample_audience_rows(), ["SubscriberKey"])
+    log(f"  ✓ DE {ty.SAMPLE_DE} ({'created' if created else 'exists'}, {len(ty.sample_audience_rows())} sample subscribers)")
+    html = ty.sample_email_html(page_id, campaign)
+    res = be.upsert_email(EmailSpec(ty.SAMPLE_EMAIL, "Thank-you page sample", "%%=v(@FirstName)=%%, want a Volt X test drive?",
+                                    "One click tells us you're interested. We'll take it from there.", html, ty.FOLDER))
+    log(f"  ✓ email {ty.SAMPLE_EMAIL} ({'created' if res['created'] else 'updated'}; button → "
+        f"{'CloudPage ' + str(page_id) if page_id else 'placeholder URL until the page ID is set'})")
+    return {"email": res, "html": html}

@@ -41,3 +41,12 @@ def test_setup_in_mock(tmp_path):
     assert be.get_de(ty.RESPONSES_DE)["sendable"] and be.get_de(ty.ERRORS_DE)
     tys.setup(be, log=lambda s: None)   # idempotent
     assert len(be.read_rows(ty.CONTENT_DE)) == len(ty.seed_content())
+
+
+def test_sample_email():
+    placeholder = ty.sample_email_html(None, "TYSAMPLE")
+    assert ty.PLACEHOLDER_URL in placeholder and dt.lint_ampscript(placeholder).ok
+    linked = ty.sample_email_html(4321, "TYSAMPLE")
+    assert "CloudPagesURL(4321," in linked and "'Campaign', 'TYSAMPLE'" in linked and dt.lint_ampscript(linked).ok
+    rows = ty.sample_audience_rows()
+    assert all(r["EmailAddress"].endswith("@example.com") for r in rows) and len({r["Market"] for r in rows}) >= 6

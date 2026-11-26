@@ -635,6 +635,11 @@ def cmd_thankyou(a, be: Backend) -> None:
         cols = ["SubscriberKey", "Campaign", "Market", "Language", "ClickCount", "FirstClickedDate", "LastClickedDate"] \
             if a.ty_cmd == "responses" else ["CreatedDate", "SubscriberKey", "Campaign", "Market", "Language", "ErrorMessage"]
         table(rows, cols, maxw=60, limit=a.limit)
+    elif a.ty_cmd == "email":
+        if be.mode == "live":
+            confirm(f"Create/update the sample email {ty.SAMPLE_EMAIL} and sample DE {ty.SAMPLE_DE} "
+                    "(example.com addresses) in the LIVE tenant?", "EMAIL", a.yes)
+        tys.build_sample(be, a.page_id, a.campaign)
     elif a.ty_cmd == "link":
         print(ty.email_link(a.page_id, a.campaign))
 
@@ -772,6 +777,9 @@ def main(argv: list[str] | None = None) -> int:
     for name in ("responses", "errors"):
         y = tyc.add_parser(name); y.add_argument("--limit", type=int, default=50)
     y = tyc.add_parser("link", help="AMPscript for the email link"); y.add_argument("page_id"); y.add_argument("campaign")
+    y = tyc.add_parser("email", help="sample email + sample sendable DE linking to the page")
+    y.add_argument("--page-id", help="CloudPage ID (until set, the button uses a placeholder URL)")
+    y.add_argument("--campaign", default="TYSAMPLE")
 
     a = ap.parse_args(argv)
     a.mode = getattr(a, "mode", os.environ.get("SFMC_KIT_MODE", "mock"))

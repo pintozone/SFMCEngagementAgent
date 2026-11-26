@@ -196,6 +196,7 @@ python -m sfmc_kit --mode live thankyou setup            # DEs, copy (13 market/
 python -m sfmc_kit --mode live thankyou link <page id> EVLAUNCH   # AMPscript for the email button href
 python -m sfmc_kit --mode live thankyou verify           # SFMC renders the page logic for 10 market/language cases
 python -m sfmc_kit --mode live thankyou responses        # captured clicks (and `thankyou errors`)
+python -m sfmc_kit --mode live thankyou email --page-id <id> --campaign EVLAUNCH   # sample email + sample audience
 ```
 
 ## Test-drive booking CloudPage
