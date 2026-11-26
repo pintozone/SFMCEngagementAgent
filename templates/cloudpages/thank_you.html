@@ -28,7 +28,7 @@ IF Empty(RegExMatch(@lang, "^[a-z]{2}$", 0)) THEN SET @lang = "" ENDIF
 IF Empty(RegExMatch(@campaign, "^[A-Za-z0-9_-]{1,50}$", 0)) THEN SET @campaign = "{{ default_campaign }}" ENDIF
 IF Length(@sk) > 254 THEN SET @sk = "" ENDIF
 SET @first = Substring(@first, 1, 50)
-/* HTML-escape with Char() codes: entity literals like "&amp;" get decoded in some SFMC contexts (e.g. text versions) */
+/* HTML-escape with Char() codes: HTML entity literals get decoded in some SFMC contexts (e.g. text versions) */
 SET @firstH = Replace(@first, Char(38), Concat(Char(38), "amp;"))
 SET @firstH = Replace(Replace(@firstH, Char(60), Concat(Char(38), "lt;")), Char(62), Concat(Char(38), "gt;"))
 SET @firstH = Replace(@firstH, Char(34), Concat(Char(38), "quot;"))
