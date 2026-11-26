@@ -167,6 +167,37 @@ python -m sfmc_kit --mode live proof verify briefs/ownernews.yaml      # SFMC re
 
 **Other emails.** Emails not built by the kit work too: pass the email's customer key and `--de`, and the kit parses its IF conditions.
 
+## Email-click thank-you CloudPage (multi-market)
+An email link opens one CloudPage. The page records the click and shows a thank-you message in the subscriber's
+market and language.
+
+**Objects:**
+- `CK_TY_Content`: the copy, one row per Market + Language.
+- `CK_TY_Responses`: one row per SubscriberKey + Campaign, with click count and first and last click.
+- `CK_TY_ErrorLog`: failed writes.
+- `CK_TY_PageBlock`: the page body.
+
+**Choosing the copy.** The page falls back in this order:
+1. the exact market and language
+2. the market's default (`IsMarketDefault = Y`)
+3. that language in any market (`Market = *`)
+4. the global default (`*` / `en`)
+
+To add a market or language, add a row to `CK_TY_Content`. No code changes are needed.
+
+**Error handling.**
+- Inputs are whitelisted, and echoed values are escaped.
+- The write runs inside SSJS `try/catch`. If it fails, the visitor sees friendly copy in their language and the error is logged.
+- A link without a SubscriberKey shows the "link expired" copy.
+
+```bash
+python -m sfmc_kit --mode live thankyou setup            # DEs, copy (13 market/language rows), page body
+#   → publish a CloudPage containing only %%=ContentBlockByKey("CK_TY_PageBlock")=%%
+python -m sfmc_kit --mode live thankyou link <page id> EVLAUNCH   # AMPscript for the email button href
+python -m sfmc_kit --mode live thankyou verify           # SFMC renders the page logic for 10 market/language cases
+python -m sfmc_kit --mode live thankyou responses        # captured clicks (and `thankyou errors`)
+```
+
 ## Test-drive booking CloudPage
 Add a `cloudpage:` section to a brief (see `briefs/ev_launch.yaml`) and set an email's `cta_url: "{{cloudpage_url}}"`.
 The build then creates:

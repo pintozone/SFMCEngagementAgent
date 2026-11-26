@@ -94,3 +94,10 @@ Use this when an email shows or hides blocks by subscriber data, and the develop
 6. The user sends proofs from Content Builder: **Preview and Test → Test Send → Recipients: Data Extension → `CK_<CODE>_Proofing`**.
 
 **SFMC quirk:** preview row numbers don't follow the REST row order, so `verify` and `amp render --key` match each render to its row by a column that has unique values (for example "Proof 007").
+
+## 4. Email-click thank-you page (multi-market)
+- `thankyou setup` builds the page. Copy lives in `CK_TY_Content` (Market + Language, with fallbacks). To add a market or translation, upsert a row there; don't edit the page.
+- Email links come from `thankyou link <page id> <CAMPAIGN>`. They pass SubscriberKey, FirstName, Market, Language and Campaign through encrypted `CloudPagesURL` parameters.
+- After changing copy or the template, run `thankyou verify`. SFMC renders the page logic per market and language, using a temporary DE and email that are deleted afterwards.
+- `thankyou responses` and `thankyou errors` show what visitors triggered.
+- Inside AMPscript string literals, build HTML entities with `Char()` codes, not literal `"&amp;"`. SFMC decodes entity literals in some contexts (for example, auto-generated text versions), which breaks the parse.

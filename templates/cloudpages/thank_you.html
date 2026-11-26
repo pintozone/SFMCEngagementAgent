@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<!-- cloudpage: Email-click thank-you page. Reads SubscriberKey/Market/Language/Campaign/FirstName from the CloudPagesURL
+     parameters (falling back to subscriber attributes), records the click in the responses DE (SSJS try/catch around the
+     upsert), and shows copy from the content DE chosen by Market + Language with fallbacks. Errors show friendly copy and
+     are logged. Double-brace tokens are filled at build time; AMPscript runs on the page. -->
+%%[
+VAR @sk, @market, @lang, @campaign, @first, @jobid, @preview, @status, @rows, @row, @matched
+VAR @headline, @body, @ctaText, @ctaUrl, @errHead, @errBody, @invHead, @invBody, @htmlLang, @dir
+VAR @prevCount, @firstClick, @clickCount, @nowStr, @title, @message, @firstH
+
+/* ---- 1. Parameters from the email link (CloudPagesURL), with subscriber-attribute fallbacks ---- */
+SET @sk = Trim(RequestParameter("SubscriberKey"))
+IF Empty(@sk) THEN SET @sk = Trim(AttributeValue("_subscriberkey")) ENDIF
+SET @market = Uppercase(Trim(RequestParameter("Market")))
+IF Empty(@market) THEN SET @market = Uppercase(Trim(AttributeValue("Market"))) ENDIF
+SET @lang = Lowercase(Trim(RequestParameter("Language")))
+IF Empty(@lang) THEN SET @lang = Lowercase(Trim(AttributeValue("Language"))) ENDIF
+SET @campaign = Trim(RequestParameter("Campaign"))
+IF Empty(@campaign) THEN SET @campaign = Trim(AttributeValue("Campaign")) ENDIF
+SET @first = Trim(RequestParameter("FirstName"))
+IF Empty(@first) THEN SET @first = Trim(AttributeValue("FirstName")) ENDIF
+SET @jobid = AttributeValue("jobid")
+SET @preview = AttributeValue("{{ preview_flag }}")
+
+/* ---- 2. Whitelist the inputs (they come from a URL) ---- */
+IF Empty(RegExMatch(@market, "^[A-Z]{2}$", 0)) THEN SET @market = "" ENDIF
+IF Empty(RegExMatch(@lang, "^[a-z]{2}$", 0)) THEN SET @lang = "" ENDIF
+IF Empty(RegExMatch(@campaign, "^[A-Za-z0-9_-]{1,50}$", 0)) THEN SET @campaign = "{{ default_campaign }}" ENDIF
+IF Length(@sk) > 254 THEN SET @sk = "" ENDIF
+SET @first = Substring(@first, 1, 50)
+/* HTML-escape with Char() codes: entity literals like "&amp;" get decoded in some SFMC contexts (e.g. text versions) */
+SET @firstH = Replace(@first, Char(38), Concat(Char(38), "amp;"))
+SET @firstH = Replace(Replace(@firstH, Char(60), Concat(Char(38), "lt;")), Char(62), Concat(Char(38), "gt;"))
+SET @firstH = Replace(@firstH, Char(34), Concat(Char(38), "quot;"))
+
+/* ---- 3. Copy: market+language -> market default -> language (any market) -> global default ---- */
+SET @matched = "market+language"
+SET @rows = LookupRows("{{ content_de }}", "Market", @market, "Language", @lang)
+IF RowCount(@rows) == 0 THEN
+  SET @matched = "market default"
+  SET @rows = LookupRows("{{ content_de }}", "Market", @market, "IsMarketDefault", "Y")
+ENDIF
+IF RowCount(@rows) == 0 THEN
+  SET @matched = "language default"
+  SET @rows = LookupRows("{{ content_de }}", "Market", "*", "Language", @lang)
+ENDIF
+IF RowCount(@rows) == 0 THEN
+  SET @matched = "global default"
+  SET @rows = LookupRows("{{ content_de }}", "Market", "*", "Language", "{{ default_language }}")
+ENDIF
+IF RowCount(@rows) > 0 THEN
+  SET @row = Row(@rows, 1)
+  SET @headline = Field(@row, "Headline")
+  SET @body = Field(@row, "Body")
+  SET @ctaText = Field(@row, "CtaText")
+  SET @ctaUrl = Field(@row, "CtaUrl")
+  SET @errHead = Field(@row, "ErrorHeadline")
+  SET @errBody = Field(@row, "ErrorBody")
+  SET @invHead = Field(@row, "InvalidHeadline")
+  SET @invBody = Field(@row, "InvalidBody")
+  SET @htmlLang = Field(@row, "HtmlLang")
+  SET @dir = Field(@row, "Dir")
+ELSE
+  SET @matched = "built-in"
+  SET @headline = "Thank you[, FirstName]!"
+  SET @body = "We have received your response."
+  SET @errHead = "Sorry, something went wrong"
+  SET @errBody = "We couldn't save your response just now. Please try again in a few minutes."
+  SET @invHead = "This link has expired"
+  SET @invBody = "Please use the link in the most recent email you received from us."
+ENDIF
+IF Empty(@htmlLang) THEN SET @htmlLang = "en" ENDIF
+IF @dir != "rtl" THEN SET @dir = "ltr" ENDIF
+
+/* ---- 4. Decide what to record ---- */
+SET @status = "ok"
+IF Empty(@sk) THEN SET @status = "invalid" ENDIF
+IF @status == "ok" THEN
+  SET @prevCount = Lookup("{{ responses_de }}", "ClickCount", "SubscriberKey", @sk, "Campaign", @campaign)
+  SET @firstClick = Lookup("{{ responses_de }}", "FirstClickedDate", "SubscriberKey", @sk, "Campaign", @campaign)
+  SET @clickCount = Add(IIF(Empty(@prevCount), 0, @prevCount), 1)
+  SET @nowStr = FormatDate(Now(), "yyyy-MM-dd HH:mm:ss")
+  IF Empty(@firstClick) THEN SET @firstClick = @nowStr ENDIF
+  IF @preview == "1" THEN SET @status = "preview" ENDIF
+ENDIF
+]%%
+<script runat="server">
+  Platform.Load("Core", "1.1.1");
+  /* 5. Record the click. AMPscript can't catch errors, so the write is wrapped in SSJS try/catch. */
+  if (Variable.GetValue("@status") == "ok") {
+    try {
+      Platform.Function.UpsertData("{{ responses_de }}",
+        ["SubscriberKey", "Campaign"],
+        [Variable.GetValue("@sk"), Variable.GetValue("@campaign")],
+        ["Market", "Language", "FirstName", "ClickCount", "FirstClickedDate", "LastClickedDate", "JobID", "Source"],
+        [Variable.GetValue("@market"), Variable.GetValue("@lang"), Variable.GetValue("@first"),
+         Variable.GetValue("@clickCount"), Variable.GetValue("@firstClick"), Variable.GetValue("@nowStr"),
+         Variable.GetValue("@jobid"), "CloudPage"]);
+    } catch (e) {
+      Variable.SetValue("@status", "error");
+      try {
+        Platform.Function.InsertData("{{ errors_de }}",
+          ["LogID", "SubscriberKey", "Campaign", "Market", "Language", "ErrorMessage", "CreatedDate"],
+          [Platform.Function.GUID(), Variable.GetValue("@sk"), Variable.GetValue("@campaign"),
+           Variable.GetValue("@market"), Variable.GetValue("@lang"),
+           String((e && (e.message || e.description)) || e).substring(0, 500), Variable.GetValue("@nowStr")]);
+      } catch (e2) { /* the visitor still sees the friendly message */ }
+    }
+  }
+</script>
+%%[
+IF @status == "invalid" THEN
+  SET @title = @invHead
+  SET @message = @invBody
+ELSEIF @status == "error" THEN
+  SET @title = @errHead
+  SET @message = @errBody
+ELSE
+  SET @title = @headline
+  SET @message = @body
+ENDIF
+/* "[, FirstName]" / "[FirstName]" placeholders: filled when we know the name, dropped otherwise */
+IF Empty(@firstH) THEN
+  SET @title = Replace(Replace(@title, "[, FirstName]", ""), "[FirstName]", "")
+  SET @message = Replace(Replace(@message, "[, FirstName]", ""), "[FirstName]", "")
+ELSE
+  SET @title = Replace(Replace(@title, "[, FirstName]", Concat(", ", @firstH)), "[FirstName]", @firstH)
+  SET @message = Replace(Replace(@message, "[, FirstName]", Concat(", ", @firstH)), "[FirstName]", @firstH)
+ENDIF
+]%%
+<html lang="%%=v(@htmlLang)=%%" dir="%%=v(@dir)=%%">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>%%=v(@title)=%% | {{ brand_name }}</title>
+<style>
+  :root { --primary: {{ brand_primary_color }}; --accent: {{ brand_accent_color }}; --ink: #111827; --muted: #6b7280; --bg: #f3f5f9; }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; display: flex; flex-direction: column; background: var(--bg); color: var(--ink);
+         font: 16px/1.6 -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+  header { background: var(--primary); color: #fff; padding: 18px 24px; font-weight: 700; letter-spacing: 3px; }
+  main { flex: 1; display: grid; place-items: center; padding: 32px 16px; }
+  .card { width: 100%; max-width: 560px; background: #fff; border-radius: 14px; box-shadow: 0 10px 30px rgba(15,23,42,.08);
+          padding: 40px 32px; text-align: center; }
+  .icon { width: 64px; height: 64px; border-radius: 50%; display: inline-grid; place-items: center; font-size: 32px; color: #fff;
+          margin-bottom: 16px; background: var(--accent); }
+  .icon.warn { background: #d97706; }
+  h1 { margin: 0 0 12px; font-size: clamp(24px, 4vw, 30px); line-height: 1.2; }
+  p { margin: 0 0 24px; color: #374151; }
+  a.btn { display: inline-block; background: var(--accent); color: #fff; text-decoration: none; font-weight: 700;
+          padding: 13px 26px; border-radius: 8px; }
+  footer { text-align: center; color: var(--muted); font-size: 12px; padding: 16px; }
+</style>
+</head>
+<body>
+<header>{{ brand_name }}</header>
+<main>
+  <section class="card" role="status" data-status="%%=v(@status)=%%" data-copy="%%=v(@matched)=%%">
+%%[ IF @status == "ok" OR @status == "preview" THEN ]%%
+    <div class="icon" aria-hidden="true">✓</div>
+%%[ ELSE ]%%
+    <div class="icon warn" aria-hidden="true">!</div>
+%%[ ENDIF ]%%
+    <h1>%%=v(@title)=%%</h1>
+    <p>%%=v(@message)=%%</p>
+%%[ IF (@status == "ok" OR @status == "preview") AND NOT Empty(@ctaText) AND NOT Empty(@ctaUrl) THEN ]%%
+    <a class="btn" href="%%=RedirectTo(@ctaUrl)=%%" alias="TY CTA">%%=v(@ctaText)=%%</a>
+%%[ ENDIF ]%%
+  </section>
+</main>
+<footer>{{ footer_text }}</footer>
+</body>
+</html>

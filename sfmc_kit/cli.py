@@ -603,6 +603,42 @@ def cmd_auto(a, be: Backend) -> None:
                       + (f" · {last['message']}" if last.get("message") and last["message"] != last["status"] else ""))
 
 
+def cmd_thankyou(a, be: Backend) -> None:
+    from . import thankyou_service as tys
+    from .modules import thankyou as ty
+    if a.ty_cmd == "setup":
+        if be.mode == "live":
+            confirm(f"Create/update {ty.CONTENT_DE}, {ty.RESPONSES_DE}, {ty.ERRORS_DE} and the page body "
+                    f"{ty.PAGE_BLOCK} in the LIVE tenant?", "SETUP", a.yes)
+        tys.setup(be, reseed=a.reseed)
+        print(f"\nOne-time: publish a CloudPage whose only content is\n    {ty.page_stub()}")
+        print("Then run `thankyou link <page id> <CAMPAIGN>` for the email link.")
+    elif a.ty_cmd == "verify":
+        if be.mode == "live":
+            confirm("Verify renders the page logic on SFMC using a temporary test DE and email (deleted afterwards). "
+                    "Nothing is written to the responses DE. Continue?", "VERIFY", a.yes)
+        res = tys.verify(be, keep=a.keep)
+        table(res, ["status", "case", "market", "language", "expected", "got"], maxw=70, limit=50)
+        bad = [r for r in res if r["status"] != "ok"]
+        print(f"{len(res) - len(bad)}/{len(res)} cases render the expected copy")
+        if bad:
+            raise SystemExit(1)
+    elif a.ty_cmd == "content":
+        table(be.read_rows(ty.CONTENT_DE, max_rows=1000), ["Market", "Language", "IsMarketDefault", "Headline", "CtaText"],
+              maxw=50, limit=200)
+    elif a.ty_cmd in ("responses", "errors"):
+        key = ty.RESPONSES_DE if a.ty_cmd == "responses" else ty.ERRORS_DE
+        rows = be.read_rows(key, max_rows=5000)
+        order = "LastClickedDate" if a.ty_cmd == "responses" else "CreatedDate"
+        rows.sort(key=lambda r: str(r.get(order)), reverse=True)
+        print(f"{len(rows)} row(s) in {key}")
+        cols = ["SubscriberKey", "Campaign", "Market", "Language", "ClickCount", "FirstClickedDate", "LastClickedDate"] \
+            if a.ty_cmd == "responses" else ["CreatedDate", "SubscriberKey", "Campaign", "Market", "Language", "ErrorMessage"]
+        table(rows, cols, maxw=60, limit=a.limit)
+    elif a.ty_cmd == "link":
+        print(ty.email_link(a.page_id, a.campaign))
+
+
 def main(argv: list[str] | None = None) -> int:
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--mode", choices=["mock", "live"], default=argparse.SUPPRESS)
@@ -728,6 +764,15 @@ def main(argv: list[str] | None = None) -> int:
     for name in ("pause", "resume", "unschedule"):
         y = at.add_parser(name, help=f"{name} the schedule"); y.add_argument("automation")
 
+    x = sub.add_parser("thankyou", help="email-click thank-you CloudPage (market/language copy, click capture)")
+    tyc = x.add_subparsers(dest="ty_cmd", required=True)
+    y = tyc.add_parser("setup", help="DEs, copy and page body"); y.add_argument("--reseed", action="store_true")
+    y = tyc.add_parser("verify", help="SFMC renders the page logic per market/language"); y.add_argument("--keep", action="store_true")
+    tyc.add_parser("content", help="copy per market/language")
+    for name in ("responses", "errors"):
+        y = tyc.add_parser(name); y.add_argument("--limit", type=int, default=50)
+    y = tyc.add_parser("link", help="AMPscript for the email link"); y.add_argument("page_id"); y.add_argument("campaign")
+
     a = ap.parse_args(argv)
     a.mode = getattr(a, "mode", os.environ.get("SFMC_KIT_MODE", "mock"))
     a.verbose = getattr(a, "verbose", False)
@@ -738,7 +783,7 @@ def main(argv: list[str] | None = None) -> int:
          "analytics": cmd_analytics, "preview": cmd_preview, "status": cmd_status,
          "teardown": cmd_teardown, "schema": cmd_schema, "templates": cmd_templates,
          "brief": cmd_brief, "cloudpage": cmd_cloudpage, "audit": cmd_audit, "sql": cmd_sql,
-         "amp": cmd_amp, "proof": cmd_proof, "auto": cmd_auto}[a.cmd](a, be)
+         "amp": cmd_amp, "proof": cmd_proof, "auto": cmd_auto, "thankyou": cmd_thankyou}[a.cmd](a, be)
     except (ConfigError, AuthError, BriefError, BuildError, SFMCError) as e:
         print(f"ERROR: {e}", file=sys.stderr)
         return 2
